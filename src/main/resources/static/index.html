@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f6f3">
+  <title>LiteOSS · 对象存储</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand"><div class="brand-mark">L</div><div><strong>LiteOSS</strong><span>对象存储</span></div></div>
+      <button class="nav-item active" id="overviewButton"><span class="nav-icon">⌂</span>概览</button>
+      <div class="sidebar-heading"><span>存储空间</span><button class="icon-button" id="newBucketButton" aria-label="新建 bucket" title="新建 bucket">＋</button></div>
+      <div class="bucket-list" id="bucketList"></div>
+      <div class="sidebar-bottom">
+        <div class="connection-indicator"><span class="status-dot"></span><span>本地存储</span><span class="muted">已连接</span></div>
+        <button class="account-button" id="accountButton"><span class="avatar" id="avatar">L</span><span class="account-copy"><strong id="accountName">未登录</strong><small>LiteOSS 账户</small></span><span class="account-menu">···</span></button>
+      </div>
+    </aside>
+
+    <main class="main-panel">
+      <header class="topbar"><div class="breadcrumbs" id="breadcrumbs"><span>LiteOSS</span><span class="crumb-sep">/</span><strong>概览</strong></div><div class="topbar-actions"><span class="local-badge"><span class="status-dot"></span>本地开发</span><button class="text-button" id="logoutButton">退出登录</button></div></header>
+      <section class="workspace" id="workspace" aria-live="polite"></section>
+    </main>
+  </div>
+
+  <div class="modal-backdrop hidden" id="modalBackdrop">
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <button class="modal-close" id="modalClose" aria-label="关闭">×</button>
+      <div id="modalContent"></div>
+    </section>
+  </div>
+
+  <div class="auth-backdrop hidden" id="authBackdrop">
+    <section class="auth-card" aria-labelledby="authTitle">
+      <div class="auth-brand"><div class="brand-mark">L</div><span>LiteOSS</span></div>
+      <div class="auth-intro"><h1 id="authTitle">欢迎回来</h1><p id="authSubtitle">登录以访问你的对象存储空间。</p></div>
+      <form id="authForm" class="form-stack">
+        <label class="field hidden" id="usernameField">用户名<input name="username" autocomplete="username" minlength="3" maxlength="50"></label>
+        <label class="field hidden" id="emailField">邮箱<input name="email" type="email" autocomplete="email"></label>
+        <label class="field" id="loginNameField">用户名<input name="loginName" autocomplete="username" required></label>
+        <label class="field">密码<input name="password" type="password" autocomplete="current-password" minlength="8" required></label>
+        <p class="form-error" id="authError"></p>
+        <button class="primary-button full-width" type="submit" id="authSubmit">登录</button>
+      </form>
+      <p class="auth-switch"><span id="authSwitchText">还没有账户？</span> <button class="link-button" id="authSwitch">创建账户</button></p>
+    </section>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>
