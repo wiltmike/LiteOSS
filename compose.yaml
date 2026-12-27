@@ -1,0 +1,124 @@
+name: liteoss-dist
+
+x-storage: &storage
+  image: liteoss-garage:demo
+  pull_policy: never
+  restart: unless-stopped
+  environment:
+    GARAGE_RPC_SECRET: ${GARAGE_RPC_SECRET:?Run deploy/cluster-up.sh}
+  healthcheck:
+    test: ["CMD", "/garage", "status"]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+
+x-app: &app
+  image: liteoss:distributed-demo
+  pull_policy: never
+  restart: unless-stopped
+  stop_grace_period: 55s
+  environment:
+    SPRING_PROFILES_ACTIVE: distributed
+    DB_URL: jdbc:mysql://mysql:3306/liteoss?connectionTimeZone=Asia/Shanghai&sslMode=DISABLED&allowPublicKeyRetrieval=true
+    DB_USERNAME: liteoss
+    DB_PASSWORD: ${DEMO_DB_PASSWORD:?Run deploy/cluster-up.sh}
+    REDIS_HOST: redis
+    REDIS_PASSWORD: ${DEMO_REDIS_PASSWORD:?Run deploy/cluster-up.sh}
+    AWS_REGION: garage
+    AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Run deploy/cluster-up.sh}
+    AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Run deploy/cluster-up.sh}
+    LITEOSS_S3_ENDPOINT: http://storage:3900
+    LITEOSS_S3_PATH_STYLE: "true"
+    LITEOSS_S3_BUCKET: liteoss-data
+    LITEOSS_STORAGE_S3_ALLOW_INSECURE: "true"
+    LITEOSS_FAILURE_RETRY: ${DEMO_FAILURE_RETRY:-2m}
+    LITEOSS_REPAIR_INTERVAL: ${DEMO_REPAIR_INTERVAL:-15s}
+    JAVA_TOOL_OPTIONS: -XX:MaxRAMPercentage=65
+  mem_limit: 640m
+  depends_on:
+    mysql:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: liteoss
+      MYSQL_USER: liteoss
+      MYSQL_PASSWORD: ${DEMO_DB_PASSWORD:?Run deploy/cluster-up.sh}
+      MYSQL_ROOT_PASSWORD: ${DEMO_MYSQL_ROOT_PASSWORD:?Run deploy/cluster-up.sh}
+    volumes:
+      - mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql -h 127.0.0.1 -u \"$$MYSQL_USER\" liteoss -Nse 'SELECT 1'"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+  redis:
+    image: redis:8.2.13
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${DEMO_REDIS_PASSWORD:?Run deploy/cluster-up.sh}
+    command: ["sh", "-ec", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    volumes:
+      - redis:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -qx PONG"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  garage-a:
+    <<: *storage
+    build:
+      context: ./deploy
+      dockerfile_inline: |
+        FROM dxflrs/garage:v2.2.0
+        COPY garage.toml /etc/garage.toml
+    hostname: garage-a
+    volumes:
+      - garage-a:/var/lib/garage
+  garage-b:
+    <<: *storage
+    hostname: garage-b
+    volumes:
+      - garage-b:/var/lib/garage
+  garage-c:
+    <<: *storage
+    hostname: garage-c
+    volumes:
+      - garage-c:/var/lib/garage
+  storage:
+    image: liteoss-storage-proxy:demo
+    build:
+      context: ./deploy
+      dockerfile_inline: |
+        FROM nginx:stable
+        COPY storage-proxy.conf /etc/nginx/conf.d/default.conf
+    restart: unless-stopped
+    depends_on: [garage-a, garage-b, garage-c]
+  app-a:
+    <<: *app
+    build: .
+  app-b:
+    <<: *app
+  gateway:
+    image: liteoss-app-proxy:demo
+    build:
+      context: ./deploy
+      dockerfile_inline: |
+        FROM nginx:stable
+        COPY app-proxy.conf /etc/nginx/conf.d/default.conf
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${LITEOSS_HTTP_PORT:-8081}:8080"
+    depends_on: [app-a, app-b]
+
+volumes:
+  mysql:
+  redis:
+  garage-a:
+  garage-b:
+  garage-c:

@@ -1,9 +1,10 @@
-const state = { token: localStorage.getItem("liteoss.token"), user: null, buckets: [], activeBucketId: null, objects: [], authMode: "login" };
+const state = { token: localStorage.getItem("liteoss.token"), user: null, buckets: [], activeBucketId: null, objects: [], nextBefore: null, authMode: "login" };
 const $ = (selector) => document.querySelector(selector);
 const workspace = $("#workspace");
 let toastTimer;
+let objectLoadSequence = 0;
 
-async function api(path, options = {}) {
+async function api(path, options = {}, responseType = "auto") {
   const headers = new Headers(options.headers || {});
   if (state.token) headers.set("Authorization", `Bearer ${state.token}`);
   if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
@@ -19,6 +20,7 @@ async function api(path, options = {}) {
     throw new Error(message);
   }
   if (response.status === 204) return null;
+  if (responseType === "blob") return response.blob();
   if (response.headers.get("content-type")?.includes("json")) return response.json();
   return response.blob();
 }
@@ -87,17 +89,26 @@ async function loadBuckets() {
   if (state.activeBucketId) await loadObjects(); else renderWorkspace();
 }
 
-async function loadObjects() {
+async function loadObjects(before = null) {
   const id = state.activeBucketId;
   if (!id) return renderWorkspace();
-  workspace.innerHTML = '<div class="loading-state">正在加载对象…</div>';
+  const sequence = ++objectLoadSequence;
+  const cursor = before === null ? "" : `?before=${encodeURIComponent(before)}`;
+  if (before === null) workspace.innerHTML = '<div class="loading-state">正在加载对象…</div>';
   try {
-    state.objects = await api(`/api/buckets/${id}/objects`);
+    const page = await api(`/api/buckets/${id}/objects/page${cursor}`);
+    if (sequence !== objectLoadSequence || id !== state.activeBucketId) return;
+    state.objects = before === null ? page.items : [...state.objects, ...page.items];
+    state.nextBefore = page.nextBefore;
     renderSidebar();
     renderWorkspace();
   } catch (error) {
+    if (sequence !== objectLoadSequence || id !== state.activeBucketId) return;
+    if (before === null) {
+      state.objects = [];
+      state.nextBefore = null;
+    }
     showToast(error.message, true);
-    state.objects = [];
     renderWorkspace();
   }
 }
@@ -214,7 +225,7 @@ function renderBucket(bucket) {
   const title = document.createElement("h1"); title.className = "page-title"; title.textContent = bucket.name;
   titleRow.append(icon, title);
   const meta = document.createElement("div"); meta.className = "bucket-meta";
-  meta.innerHTML = `<span>${state.objects.length} 个对象</span><span class="dot-sep">·</span><span>创建于 ${escapeHtml(formatDate(bucket.createdAt))}</span>`;
+  meta.innerHTML = `<span>已加载 ${state.objects.length} 个对象</span><span class="dot-sep">·</span><span>创建于 ${escapeHtml(formatDate(bucket.createdAt))}</span>`;
   left.append(titleRow, meta);
   const actions = document.createElement("div"); actions.className = "bucket-actions";
   const removeBucket = document.createElement("button"); removeBucket.className = "danger-button"; removeBucket.textContent = "删除 bucket"; removeBucket.addEventListener("click", () => deleteBucket(bucket));
@@ -225,7 +236,7 @@ function renderBucket(bucket) {
   const panel = document.createElement("div"); panel.className = "objects-panel";
   const toolbar = document.createElement("div"); toolbar.className = "objects-toolbar";
   const label = document.createElement("strong"); label.textContent = "对象";
-  const refresh = document.createElement("button"); refresh.className = "text-button"; refresh.textContent = "刷新"; refresh.addEventListener("click", loadObjects);
+  const refresh = document.createElement("button"); refresh.className = "text-button"; refresh.textContent = "刷新"; refresh.addEventListener("click", () => loadObjects());
   toolbar.append(label, refresh); panel.append(toolbar);
   if (!state.objects.length) {
     const empty = document.createElement("div"); empty.className = "table-empty";
@@ -251,6 +262,19 @@ function renderBucket(bucket) {
       action.append(download, del); row.append(name, size, type, date, action); body.append(row);
     }
     table.append(body); panel.append(table);
+  }
+  if (state.nextBefore !== null) {
+    const footer = document.createElement("div");
+    footer.className = "objects-toolbar";
+    const more = document.createElement("button");
+    more.className = "secondary-button";
+    more.textContent = "加载更多";
+    more.addEventListener("click", () => {
+      more.disabled = true;
+      loadObjects(state.nextBefore);
+    });
+    footer.append(more);
+    panel.append(footer);
   }
   workspace.append(panel);
 }
@@ -308,7 +332,7 @@ function openUpload(bucket) {
 }
 async function downloadObject(bucket, object) {
   try {
-    const blob = await api(`/api/buckets/${bucket.id}/objects/content?key=${encodeURIComponent(object.key)}`);
+    const blob = await api(`/api/buckets/${bucket.id}/objects/content?key=${encodeURIComponent(object.key)}`, {}, "blob");
     const url = URL.createObjectURL(blob); const link = document.createElement("a"); link.href = url; link.download = object.key.split("/").pop() || object.key; document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (error) { showToast(error.message, true); }
 }
@@ -319,7 +343,7 @@ async function deleteObject(bucket, object) {
 }
 async function deleteBucket(bucket) {
   if (!confirm(`删除 bucket“${bucket.name}”？bucket 必须为空才能删除。`)) return;
-  try { await api(`/api/buckets/${bucket.id}`, { method: "DELETE" }); state.buckets = state.buckets.filter(item => item.id !== bucket.id); state.activeBucketId = null; state.objects = []; renderSidebar(); renderWorkspace(); showToast("Bucket 已删除"); }
+  try { await api(`/api/buckets/${bucket.id}`, { method: "DELETE" }); state.buckets = state.buckets.filter(item => item.id !== bucket.id); state.activeBucketId = null; state.objects = []; state.nextBefore = null; renderSidebar(); renderWorkspace(); showToast("Bucket 已删除"); }
   catch (error) { showToast(error.message, true); }
 }
 
@@ -352,13 +376,13 @@ $("#authForm").addEventListener("submit", async event => {
   finally { button.disabled = false; }
 });
 $("#newBucketButton").addEventListener("click", openCreateBucket);
-$("#overviewButton").addEventListener("click", () => { state.activeBucketId = null; state.objects = []; renderSidebar(); renderWorkspace(); });
+$("#overviewButton").addEventListener("click", () => { state.activeBucketId = null; state.objects = []; state.nextBefore = null; renderSidebar(); renderWorkspace(); });
 $("#bucketList").addEventListener("click", event => { const button = event.target.closest("[data-bucket-id]"); if (button) selectBucket(button.dataset.bucketId); });
 $("#modalClose").addEventListener("click", closeModal);
 $("#modalBackdrop").addEventListener("click", event => { if (event.target === $("#modalBackdrop")) closeModal(); });
 $("#logoutButton").addEventListener("click", async () => {
   try { await api("/api/auth/logout", { method: "POST" }); } catch (_) {}
-  state.token = null; state.user = null; state.buckets = []; state.activeBucketId = null; state.objects = []; localStorage.removeItem("liteoss.token"); showAuth();
+  state.token = null; state.user = null; state.buckets = []; state.activeBucketId = null; state.objects = []; state.nextBefore = null; localStorage.removeItem("liteoss.token"); showAuth();
 });
 $("#accountButton").addEventListener("click", () => { if (state.token) showToast(`当前账户：${state.user?.username || "LiteOSS 用户"}`); });
 bootstrap();

@@ -1,13 +1,24 @@
 server:
-  port: 8081
+  port: ${SERVER_PORT:8081}
+  shutdown: graceful
 
 spring:
+  mvc:
+    problemdetails:
+      enabled: true
+  lifecycle:
+    timeout-per-shutdown-phase: 45s
+  servlet:
+    multipart:
+      max-file-size: ${LITEOSS_MAX_FILE_SIZE:64MB}
+      max-request-size: ${LITEOSS_MAX_REQUEST_SIZE:65MB}
+      file-size-threshold: 0
   application:
     name: LiteOSS
   datasource:
     url: ${DB_URL:jdbc:mysql://localhost:3306/liteoss?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai}
     username: ${DB_USERNAME:root}
-    password: ${DB_PASSWORD:400800}
+    password: ${DB_PASSWORD}
   jpa:
     hibernate:
       ddl-auto: validate
@@ -24,6 +35,10 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      username: ${REDIS_USERNAME:}
+      password: ${REDIS_PASSWORD:}
+      ssl:
+        enabled: ${REDIS_SSL:false}
       database: ${REDIS_DATABASE:0}
       timeout: 2s
 
@@ -33,3 +48,57 @@ liteoss:
 
   storage:
     root: ${LITEOSS_STORAGE_ROOT:./data/objects}
+    backend: ${LITEOSS_STORAGE_BACKEND:LOCAL}
+    s3:
+      bucket: ${LITEOSS_S3_BUCKET:}
+      region: ${AWS_REGION:us-east-1}
+      endpoint: ${LITEOSS_S3_ENDPOINT:}
+      path-style: ${LITEOSS_S3_PATH_STYLE:false}
+    concurrent-uploads: ${LITEOSS_CONCURRENT_UPLOADS:8}
+    repair-interval: ${LITEOSS_REPAIR_INTERVAL:15s}
+    failure-retry: ${LITEOSS_FAILURE_RETRY:2m}
+
+management:
+  server:
+    port: ${MANAGEMENT_PORT:8082}
+    address: ${MANAGEMENT_ADDRESS:127.0.0.1}
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+        add-additional-paths: true
+      group:
+        readiness:
+          include: readinessState,db,redis,objectStorage
+
+---
+spring:
+  config:
+    activate:
+      on-profile: distributed
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+  data:
+    redis:
+      host: ${REDIS_HOST}
+  flyway:
+    baseline-on-migrate: false
+
+liteoss:
+  storage:
+    backend: S3
+    require-shared: true
+
+---
+spring:
+  config:
+    activate:
+      on-profile: migration
+  main:
+    web-application-type: none

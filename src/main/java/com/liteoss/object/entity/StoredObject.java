@@ -1,8 +1,11 @@
 package com.liteoss.object.entity;
 
 import com.liteoss.bucket.entity.Bucket;
+import com.liteoss.object.storage.StorageBackend;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -44,6 +47,17 @@ public class StoredObject {
     @Column(name = "storage_key", nullable = false, length = 1024)
     private String storageKey;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "storage_backend", nullable = false, length = 16)
+    private StorageBackend storageBackend;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 16)
+    private ObjectState state;
+
+    @Column(name = "repair_at")
+    private LocalDateTime repairAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
@@ -54,13 +68,17 @@ public class StoredObject {
     }
 
     public StoredObject(
-            Bucket bucket, String objectKey, String contentType, long sizeBytes, String etag, String storageKey) {
+            Bucket bucket, String objectKey, String contentType, long sizeBytes, String etag, String storageKey,
+            StorageBackend storageBackend, LocalDateTime repairAt) {
         this.bucket = bucket;
         this.objectKey = objectKey;
         this.contentType = contentType;
         this.sizeBytes = sizeBytes;
         this.etag = etag;
         this.storageKey = storageKey;
+        this.storageBackend = storageBackend;
+        this.state = ObjectState.UPLOADING;
+        this.repairAt = repairAt;
     }
 
     @PrePersist
@@ -75,6 +93,30 @@ public class StoredObject {
         updatedAt = LocalDateTime.now();
     }
 
+    public void finishUpload() {
+        if (state != ObjectState.UPLOADING) {
+            throw new IllegalStateException("Object is not uploading");
+        }
+        state = ObjectState.READY;
+        repairAt = null;
+    }
+
+    public void beginDelete(LocalDateTime now) {
+        state = ObjectState.DELETING;
+        repairAt = now;
+    }
+
+    public void retryAt(LocalDateTime time) {
+        repairAt = time;
+    }
+
+    public void migrateToS3() {
+        storageBackend = StorageBackend.S3;
+    }
+
+    public StorageBackend getStorageBackend() { return storageBackend; }
+    public ObjectState getState() { return state; }
+    public LocalDateTime getRepairAt() { return repairAt; }
     public Long getId() { return id; }
     public Bucket getBucket() { return bucket; }
     public String getObjectKey() { return objectKey; }

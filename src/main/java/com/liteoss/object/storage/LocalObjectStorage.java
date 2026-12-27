@@ -1,70 +1,60 @@
 package com.liteoss.object.storage;
 
-import com.liteoss.object.dto.StoredFile;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.security.DigestInputStream;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
-import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
-import org.springframework.web.multipart.MultipartFile;
 
 @Component
-public class LocalObjectStorage {
+public class LocalObjectStorage implements ObjectStorage {
 
     private final Path root;
 
-    public LocalObjectStorage(@Value("${liteoss.storage.root:./data/objects}") String root) {
+    public LocalObjectStorage(@Value("${liteoss.storage.root}") String root) {
         this.root = Path.of(root).toAbsolutePath().normalize();
     }
 
-    public StoredFile store(Long bucketId, MultipartFile file) throws IOException {
-        String storageKey = bucketId + "/" + UUID.randomUUID();
-        Path destination = resolve(storageKey);
+    @Override
+    public void put(String key, Path source, String sha256) throws IOException {
+        Path destination = path(key);
         Files.createDirectories(destination.getParent());
+        Path temporary = temporaryPath(destination);
+        Files.copy(source, temporary, StandardCopyOption.REPLACE_EXISTING);
+        Files.move(temporary, destination, StandardCopyOption.ATOMIC_MOVE);
+    }
 
-        Path temporary = Files.createTempFile(destination.getParent(), ".upload-", ".tmp");
-        try {
-            MessageDigest digest = sha256();
-            long size;
-            try (InputStream input = new DigestInputStream(file.getInputStream(), digest)) {
-                size = Files.copy(input, temporary, StandardCopyOption.REPLACE_EXISTING);
-            }
-            Files.move(temporary, destination);
-            return new StoredFile(storageKey, size, HexFormat.of().formatHex(digest.digest()));
-        } catch (IOException | RuntimeException exception) {
-            Files.deleteIfExists(temporary);
-            throw exception;
+    @Override
+    public InputStream open(String key) throws IOException {
+        return Files.newInputStream(path(key));
+    }
+
+    @Override
+    public void delete(String key) throws IOException {
+        Path destination = path(key);
+        Files.deleteIfExists(temporaryPath(destination));
+        Files.deleteIfExists(destination);
+    }
+
+    @Override
+    public void checkHealth() throws IOException {
+        Files.createDirectories(root);
+        if (!Files.isReadable(root) || !Files.isWritable(root)) {
+            throw new IOException("Local storage is not readable and writable");
         }
     }
 
-    public InputStream open(String storageKey) throws IOException {
-        return Files.newInputStream(resolve(storageKey));
-    }
-
-    public void delete(String storageKey) throws IOException {
-        Files.deleteIfExists(resolve(storageKey));
-    }
-
-    private Path resolve(String storageKey) {
-        Path resolved = root.resolve(storageKey).normalize();
-        if (!resolved.startsWith(root)) {
+    public Path path(String key) {
+        Path resolved = root.resolve(key).normalize();
+        if (resolved.equals(root) || !resolved.startsWith(root)) {
             throw new IllegalArgumentException("Invalid storage key");
         }
         return resolved;
     }
 
-    private MessageDigest sha256() {
-        try {
-            return MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256 is unavailable", exception);
-        }
+    private Path temporaryPath(Path destination) {
+        return destination.resolveSibling(destination.getFileName() + ".upload");
     }
 }

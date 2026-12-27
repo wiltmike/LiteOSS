@@ -1,6 +1,7 @@
 package com.liteoss.object.controller;
 
 import com.liteoss.object.dto.ObjectDownload;
+import com.liteoss.object.dto.ObjectPage;
 import com.liteoss.object.dto.ObjectResponse;
 import com.liteoss.object.service.ObjectService;
 import java.nio.charset.StandardCharsets;
@@ -49,6 +50,15 @@ public class ObjectController {
         return objectService.list(Long.valueOf(userId), bucketId);
     }
 
+    @GetMapping("/page")
+    public ObjectPage page(
+            @AuthenticationPrincipal String userId,
+            @PathVariable Long bucketId,
+            @RequestParam(required = false) Long before,
+            @RequestParam(defaultValue = "50") int limit) {
+        return objectService.page(Long.valueOf(userId), bucketId, before, limit);
+    }
+
     @GetMapping("/content")
     public ResponseEntity<InputStreamResource> download(
             @AuthenticationPrincipal String userId,
@@ -57,7 +67,7 @@ public class ObjectController {
         ObjectDownload download = objectService.download(Long.valueOf(userId), bucketId, key);
         MediaType contentType = resolveContentType(download.contentType());
         ContentDisposition disposition = ContentDisposition.attachment()
-                .filename(download.key(), StandardCharsets.UTF_8)
+                .filename(download.key().replaceAll("\\p{Cc}", "_"), StandardCharsets.UTF_8)
                 .build();
         return ResponseEntity.ok()
                 .contentType(contentType)
